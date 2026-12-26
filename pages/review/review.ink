@@ -6,7 +6,7 @@
 
 <script setup>
 import wx from 'wx';
-import { getDueCards, getExamCards, getCard, gradeAndUpdate } from '../../core/scheduler.js';
+import { getDueCards, getExamCards, getWeakCards, capRatingAfterHint, getCard, gradeAndUpdate, restoreProgress } from '../../core/scheduler.js';
 import { RATING_LABELS, RATINGS, PHANTOM_WINDOW_MS, DIRECTION_ALIAS_DEDUPE_MS, HISTORY_KEY } from '../../config/config.js';
 import { recordReview, undoReview } from '../../core/history.js';
 import { truncateVisual } from '../../core/text.js';
@@ -33,16 +33,21 @@ export default {
     trapVisible: false,
     selectedRating: 1,
     hint: '',
-    modeLabel: '普通复习',
+    modeLabel: '说出来复习',
+    hintUsed: false,
+    menuIndex: 0,
+    skeletonText: '',
+    rubricText: '',
   },
   onLoad(query) {
     const mode = (query && query.mode) || 'normal';
-    this.examMode = mode === 'exam';
+    this.examMode = mode === 'exam' || mode === 'blind';
+    this.blindMode = mode === 'blind';
     this.undoStack = [];
     this.reviewed = 0;
     this.againCount = 0;
     const now = Date.now();
-    const ids = this.examMode ? getExamCards() : getDueCards(now);
+    const ids = this.blindMode ? getWeakCards(10) : (this.examMode ? getExamCards() : getDueCards(now));
     this.queue = ids;
     if (ids.length === 0) {
       this.setData({ phase: 'done', total: 0, cardIndex: 0 });
@@ -60,9 +65,12 @@ export default {
       backText: prepared.backText,
       trapText: prepared.trapText,
       trapVisible: prepared.trapVisible,
+      rubricText: prepared.rubricText,
+      skeletonText: prepared.skeletonText,
+      hintUsed: false,
       selectedRating: 1,
       hint: '',
-      modeLabel: this.examMode ? '考前模式' : '普通复习',
+      modeLabel: this.blindMode ? '盲抽冲刺·弱卡优先' : (this.examMode ? '考前冲刺' : '说出来复习'),
     });
     this.armedAt = Date.now();
   },
@@ -80,9 +88,26 @@ export default {
     const code = event.code;
     const phase = this.data.phase;
 
+    if (phase === 'menu') {
+      if (code === 'ArrowUp' || code === 'ArrowLeft') {
+        if (this.dedupeDirection()) return;
+        this.setData({ menuIndex: Math.max(0, this.data.menuIndex - 1) });
+      } else if (code === 'ArrowDown' || code === 'ArrowRight') {
+        if (this.dedupeDirection()) return;
+        this.setData({ menuIndex: Math.min(2, this.data.menuIndex + 1) });
+      } else if (code === 'Enter') {
+        this.executeMenu();
+      }
+      return;
+    }
+
     if (phase === 'front') {
       if (code === 'Enter') {
         this.setData({ phase: 'back', selectedRating: 1 });
+      } else if (code === 'ArrowDown' || code === 'ArrowRight') {
+        // 3秒卡壳急救：显示骨架提示不翻底牌，本卡评级封顶 hard
+        this.setData({ hintUsed: true });
+        this.showHint(this.data.skeletonText || '骨架：先说关键词');
       }
     } else if (phase === 'back') {
       if (code === 'ArrowUp' || code === 'ArrowLeft') {
@@ -104,16 +129,33 @@ export default {
     if (this.isPhantom()) return;
     const code = event.code;
     if (code === 'Backspace') {
-      // Undo takes priority over navigateBack
-      if (this.undoStack && this.undoStack.length > 0) {
-        event.preventDefault();
-        this.performUndo();
+      event.preventDefault();
+      // Done/menu return never undoes. With undo available, open a menu
+      // so returning home and undoing are distinct explicit choices.
+      if (this.data.phase === 'done') { wx.navigateBack(); return; }
+      if (this.data.phase === 'menu') {
+        this.setData({ phase: this.prevPhase || 'front' });
         return;
       }
-      // Stack empty: default return behavior
-      event.preventDefault();
+      if (this.undoStack && this.undoStack.length > 0) {
+        this.prevPhase = this.data.phase;
+        this.setData({ phase: 'menu', menuIndex: 0 });
+        return;
+      }
       wx.navigateBack();
     }
+  },
+  executeMenu() {
+    const idx = this.data.menuIndex;
+    if (idx === 0) { wx.navigateBack(); return; } // 回首页，不撤回
+    if (idx === 1) { this.performUndo(); return; } // 撤回上一张
+    this.setData({ phase: this.prevPhase || 'front' }); // 继续复习
+  },
+  onMenuTap(event) {
+    const idx = event.currentTarget.dataset.index;
+    if (typeof idx !== 'number') return;
+    this.setData({ menuIndex: idx });
+    this.executeMenu();
   },
   onRatingTap(event) {
     const idx = event.currentTarget.dataset.index;
@@ -123,16 +165,24 @@ export default {
   },
   prepareCard(card) {
     if (!card) {
-      return { frontText: '', backText: '', trapText: '', trapVisible: false };
+      return { frontText: '', backText: '', trapText: '', trapVisible: false, rubricText: '', skeletonText: '' };
     }
     var front = card.front != null ? card.front : (card.question != null ? card.question : '');
     var back = card.back != null ? card.back : (card.answer != null ? card.answer : '');
     var trap = card.trap != null ? card.trap : '';
+    var rubric = '';
+    if (Array.isArray(card.rubric) && card.rubric.length) {
+      rubric = card.rubric.map(function (r) { return (r && (r.point || r.text || r)) || ''; }).filter(Boolean).join(' · ');
+    }
+    // 卡壳骨架：只给答案首字与长度，不翻底牌
+    var skeleton = back ? ('骨架：' + String(back).slice(0, 1) + '…（共' + String(back).length + '字）' + (trap ? ' · 易错点在背面' : '')) : '';
     return {
       frontText: truncateVisual(front, 52),
       backText: truncateVisual(back, 24),
       trapText: truncateVisual(trap, 28),
       trapVisible: !!trap,
+      rubricText: truncateVisual(rubric, 52),
+      skeletonText: skeleton,
     };
   },
   pushUndo(cardId, prevProgress) {
@@ -154,20 +204,8 @@ export default {
     if (!this.undoStack || this.undoStack.length === 0) return;
     var snapshot = this.undoStack.pop();
 
-    // Restore progress state
-    var state = null;
-    try {
-      var raw = wx.getStorageSync('shanji_cards');
-      if (raw && typeof raw === 'object') state = raw;
-    } catch (e) {}
-    if (!state) state = {};
-
-    if (snapshot.prevProgress) {
-      state[snapshot.cardId] = snapshot.prevProgress;
-    } else {
-      delete state[snapshot.cardId];
-    }
-    try { wx.setStorageSync('shanji_cards', state); } catch (e) {}
+    // Restore via scheduler (parses string storage; never wipes state)
+    restoreProgress(snapshot.cardId, snapshot.prevProgress);
     undoReview(wx, HISTORY_KEY, snapshot.cardId);
 
     // Restore queue, index, counts
@@ -194,6 +232,9 @@ export default {
       backText: prepared.backText,
       trapText: prepared.trapText,
       trapVisible: prepared.trapVisible,
+      rubricText: prepared.rubricText,
+      skeletonText: prepared.skeletonText,
+      hintUsed: false,
       selectedRating: 1,
       hint: '已撤回',
       done: false,
@@ -224,21 +265,14 @@ export default {
   },
   confirmRating() {
     const idx = this.data.cardIndex;
-    const rating = RATINGS[this.data.selectedRating];
+    const rating = capRatingAfterHint(RATINGS[this.data.selectedRating], !!this.data.hintUsed);
     const cardId = this.queue[idx];
     if (!cardId) return;
 
-    // Save undo snapshot before grading
-    var state = null;
-    try {
-      var raw = wx.getStorageSync('shanji_cards');
-      if (raw && typeof raw === 'object') state = raw;
-    } catch (e) {}
-    if (!state) state = {};
-    this.pushUndo(cardId, state[cardId] || null);
-
-    // Grade with examMode
+    // Grade first; undo snapshot uses the prevProgress the scheduler
+    // actually read (storage may be a JSON string, not an object).
     const result = gradeAndUpdate(cardId, rating, this.examMode);
+    this.pushUndo(cardId, result.prevProgress || null);
     recordReview(wx, HISTORY_KEY, { cardId: cardId, rating: rating, at: Date.now(), exam: !!this.examMode });
     this.reviewed++;
 
@@ -283,6 +317,9 @@ export default {
       backText: prepared.backText,
       trapText: prepared.trapText,
       trapVisible: prepared.trapVisible,
+      rubricText: prepared.rubricText,
+      skeletonText: prepared.skeletonText,
+      hintUsed: false,
       selectedRating: 1,
     });
   },
@@ -329,7 +366,7 @@ export default {
         <text class="card-text card-text-front">{{frontText}}</text>
       </view>
       <view class="flip-hint">
-        <text class="flip-hint-text">单击翻面</text>
+        <text class="flip-hint-text">张口先说 · 卡壳向前滑看骨架 · 单击翻面 · 双击菜单</text>
       </view>
     </view>
 
@@ -338,6 +375,9 @@ export default {
         <text class="card-text card-text-question-dim">{{frontText}}</text>
         <view class="card-divider"></view>
         <text class="card-text card-text-answer">{{backText}}</text>
+        <view ink:if="{{rubricText}}" class="trap-line">
+          <text class="trap-text">采分点：{{rubricText}}</text>
+        </view>
         <view ink:if="{{trapVisible}}" class="trap-line">
           <text class="trap-text">易错：{{trapText}}</text>
         </view>
@@ -357,11 +397,25 @@ export default {
       </view>
     </view>
 
+    <view ink:if="{{phase === 'menu'}}" class="card-area">
+      <view class="card-content">
+        <text class="done-title">复习菜单</text>
+        <view class="gap-sm"></view>
+        <view class="menu-btn {{menuIndex === 0 ? 'rating-selected' : ''}}" bindtap="onMenuTap" data-index="0"><text class="rating-label">回首页（不撤回）</text></view>
+        <view class="gap-xs"></view>
+        <view class="menu-btn {{menuIndex === 1 ? 'rating-selected' : ''}}" bindtap="onMenuTap" data-index="1"><text class="rating-label">撤回上一张</text></view>
+        <view class="gap-xs"></view>
+        <view class="menu-btn {{menuIndex === 2 ? 'rating-selected' : ''}}" bindtap="onMenuTap" data-index="2"><text class="rating-label">继续复习</text></view>
+        <view class="gap-sm"></view>
+        <text class="flip-hint-text">滑动选择 · 单击执行 · 双击回卡片</text>
+      </view>
+    </view>
+
     <view ink:if="{{phase === 'done'}}" class="card-area">
       <view class="card-content">
-        <text class="done-title">{{modeLabel === '考前模式' ? '考前刷卡完成' : '今日复习完成'}}</text>
+        <text class="done-title">{{modeLabel === '考前冲刺' ? '考前冲刺完成' : '今日说完啦'}}</text>
         <view class="gap-sm"></view>
-        <text class="done-stat">复习{{total}}张</text>
+        <text class="done-stat">复习{{total}}张 · 弱卡会再回来</text>
       </view>
     </view>
 
@@ -546,6 +600,10 @@ export default {
   flex-shrink: 0;
 }
 
+.menu-btn {
+  display: flex; flex-direction: row; justify-content: center; align-items: center;
+  width: 260px; height: 36px; border: 1px solid rgba(0,255,102,0.48); border-radius: 4px;
+}
 .done-title {
   font-size: 16px;
   font-weight: 500;

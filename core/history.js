@@ -110,18 +110,11 @@ export function loadHistory(wxLike, key) {
 
 export function saveHistory(wxLike, key, list) {
   const clean = sanitizeHistory(list);
-  try {
-    wxLike.setStorageSync(key, clean);
-    let back = wxLike.getStorageSync(key);
-    if (typeof back === 'string') {
-      try { back = JSON.parse(back); } catch (e) { back = null; }
-    }
-    if (JSON.stringify(back) !== JSON.stringify(clean)) {
-      wxLike.setStorageSync(key, JSON.stringify(clean));
-    }
-    return true;
-  } catch (e) {
-    try { wxLike.setStorageSync(key, JSON.stringify(clean)); return true; }
+  // Always store a JSON string: simulator hosts may keep objects only
+  // in memory and drop them on restart, strings persist.
+  try { wxLike.setStorageSync(key, JSON.stringify(clean)); return true; }
+  catch (e) {
+    try { wxLike.setStorageSync(key, clean); return true; }
     catch (e2) { return false; }
   }
 }

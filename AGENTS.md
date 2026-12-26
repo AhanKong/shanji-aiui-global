@@ -1,6 +1,6 @@
 # 闪记 Shanji
 
-面向 Rokid Glasses 的离线闪卡复习智能体。内置 45 张预设卡片（高数、四六级、计算机基础各 15 张），使用 FSRS-5 调度算法安排复习，支持考前模式集中刷卡、3 步撤回、指纹去重导入与 200 卡上限淘汰，并提供四位码同步界面。
+面向 Rokid Glasses 的离线闪卡复习智能体。招牌叙事「说出来，才算记住」：先开口回忆再翻面核对；考前入口命名「考前冲刺」，弱卡按调度再回来（语音判题真机未验，文案不宣称已上线判题）。内置 45 张预设卡片（高数、四六级、计算机基础各 15 张），使用 FSRS-5 调度算法安排复习，支持考前模式集中刷卡、3 步撤回、指纹去重导入与 200 卡上限淘汰，并提供四位码同步界面。
 
 ## 页面结构
 
@@ -12,7 +12,7 @@
 
 - **FSRS-5**（core/fsrs.js）：19 权重参数化 FSRS-5 实现。R(t,S)=(1+FACTOR·t/S)^DECAY，DECAY=-0.5，FACTOR=19/81。三档映射：不会=again(1)、模糊=hard(2)、会=good(3)。首次评分特殊间隔：模糊+4h、不会+10min、会按间隔公式。不会（任何次）+10min 并在队列中插入到 queue[idx+3] 复现（idx 为被评卡下标，队列不足则放队尾，同一卡不重复插入）。间隔 I=S/FACTOR·(Rd^(1/DECAY)-1)，标准 Rd=0.90/max365 天，考前 Rd=0.95/max7 天。进度字段：stability/difficulty/reps/lapses/lastRating/lastReview/nextReview/interval/scheduledDays。
 - **考前模式**：examMode 传入 gradeAndUpdate 参与 FSRS 调度（Rd=0.95/max7 天），不只筛队列。
-- **3 步撤回**：每次 confirmRating 前保存快照（cardId/prevProgress/queue/currentIndex/reviewed/againCount），栈最多 3 步。Backspace 在 review 中优先撤回（恢复 FSRS 字段、queue/index/计数、卡片回到被撤回卡且未翻面、hint 显示"已撤回"），栈为空时返回首页。
+- **3 步撤回**：每次 confirmRating 前保存快照（cardId/prevProgress/queue/currentIndex/reviewed/againCount），栈最多 3 步。Backspace（双击）在 review 中打开菜单（回首页不撤回/撤回上一张/继续复习），完成页与菜单返回不撤回，栈为空直接回首页；撤回恢复 FSRS 字段、queue/index/计数。存储一律 JSON 字符串落盘（模拟器对象存储重启可能丢失）。
 
 ## 卡片管理
 
@@ -33,6 +33,6 @@
 
 ## 限制
 
-- 同步端点当前为占位 URL（SYNC_URL），无真实服务端；同步请求会失败并显示明确错误提示，不假装成功。
+- 同步端点 SYNC_URL=https://shanji-relay.pages.dev/api/shanji/deck/（与 PitchHUD 同一 relay），fetch 拉取（wx.request 在模拟器无 statusCode 失败），404 映射码无效/过期，网络错误重试一次。
 - 画布按 monochrome-green skill 规范使用 480×352px（用户指定 480×640，按 skill 约束调整）。
 - 色值使用用户指定 #00FF66（rgba 等价 rgba(0,255,102,...)），与 skill 标准 #40ff5e 存在已知差异。

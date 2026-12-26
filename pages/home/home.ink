@@ -11,9 +11,10 @@ import { PHANTOM_WINDOW_MS, HISTORY_KEY } from '../../config/config.js';
 import { loadHistory, summarize } from '../../core/history.js';
 
 const ENTRIES = [
-  { label: '开始复习', mode: 'normal' },
-  { label: '考前模式', mode: 'exam' },
-  { label: '同步', mode: null },
+  { label: '说出来复习', mode: 'normal' },
+  { label: '考前冲刺', mode: 'exam' },
+  { label: '盲抽冲刺·弱卡', mode: 'blind' },
+  { label: '同步卡包', mode: null },
 ];
 
 export default {
@@ -154,6 +155,7 @@ export default {
     <view class="top-space"></view>
     <view class="title-area">
       <text class="title">闪记</text>
+      <text class="slogan">说出来，才算记住</text>
     </view>
     <view class="gap-sm"></view>
     <view class="stats-area">
@@ -174,29 +176,36 @@ export default {
     <view class="gap-md"></view>
     <view class="entry-list">
       <view class="entry-btn {{selectedIndex === 0 ? 'entry-selected' : ''}}" bindtap="onEntryTap" data-index="0">
-        <text class="entry-label">开始复习</text>
+        <text class="entry-label">说出来复习</text>
         <view class="entry-marker">
           <view ink:if="{{selectedIndex === 0}}" class="entry-dot"></view>
         </view>
       </view>
       <view class="gap-xs"></view>
       <view class="entry-btn {{selectedIndex === 1 ? 'entry-selected' : ''}}" bindtap="onEntryTap" data-index="1">
-        <text class="entry-label">考前模式</text>
+        <text class="entry-label">考前冲刺</text>
         <view class="entry-marker">
           <view ink:if="{{selectedIndex === 1}}" class="entry-dot"></view>
         </view>
       </view>
       <view class="gap-xs"></view>
       <view class="entry-btn {{selectedIndex === 2 ? 'entry-selected' : ''}}" bindtap="onEntryTap" data-index="2">
-        <text class="entry-label">同步</text>
+        <text class="entry-label">盲抽冲刺·弱卡</text>
         <view class="entry-marker">
           <view ink:if="{{selectedIndex === 2}}" class="entry-dot"></view>
+        </view>
+      </view>
+      <view class="gap-xs"></view>
+      <view class="entry-btn {{selectedIndex === 3 ? 'entry-selected' : ''}}" bindtap="onEntryTap" data-index="3">
+        <text class="entry-label">同步卡包</text>
+        <view class="entry-marker">
+          <view ink:if="{{selectedIndex === 3}}" class="entry-dot"></view>
         </view>
       </view>
     </view>
     <view class="bottom-space"></view>
     <view class="footer-area">
-      <text class="footer-text">向前滑动下一项 · 单击确认</text>
+      <text class="footer-text">先开口说答案 · 向前滑动下一项</text>
     </view>
     <view ink:if="{{hint}}" class="hint-bar">
       <text class="hint-text">{{hint}}</text>
@@ -216,17 +225,23 @@ export default {
 }
 
 .top-space {
-  height: 36px;
+  height: 20px;
   flex-shrink: 0;
 }
 
 .title-area {
   display: flex;
-  flex-direction: row;
+  flex-direction: column;
   justify-content: center;
   align-items: center;
-  height: 24px;
+  height: 40px;
   flex-shrink: 0;
+}
+
+.slogan {
+  font-size: 10px;
+  line-height: 14px;
+  color: rgba(0,255,102,0.48);
 }
 
 .title {
@@ -317,7 +332,7 @@ export default {
   flex-direction: row;
   justify-content: center;
   align-items: center;
-  height: 48px;
+  height: 40px;
   border: 1px solid rgba(0,255,102,0.48);
   border-radius: 4px;
   background-color: transparent;

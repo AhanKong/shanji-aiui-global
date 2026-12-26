@@ -104,71 +104,80 @@ export default {
     }
   },
   startSync() {
-    this.setData({ syncState: 'syncing', errorMsg: '' });
-    this.abortController = new AbortController();
+    this._syncAttempt(0);
+  },
+  // Same transport as PitchHUD: fetch() against the relay deck endpoint.
+  // wx.request fails in the simulator without a statusCode, which used to
+  // surface as a misleading "network unavailable" even for a wrong code
+  // (relay itself returns HTTP 404 DECK_NOT_FOUND, curl-verified).
+  _syncAttempt(attempt) {
+    this.setData({ syncState: 'syncing', errorMsg: attempt ? '网络不稳，自动重试中…' : '' });
     const codeStr = this.data.code.join('');
     const startTime = Date.now();
-
+    this.abortController = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    if (this.syncTimer) clearTimeout(this.syncTimer);
     this.syncTimer = setTimeout(() => {
-      if (this.abortController) {
-        this.abortController.abort();
-      }
+      if (this.abortController) { try { this.abortController.abort(); } catch (e) {} }
     }, SYNC_TIMEOUT_MS);
 
-    new Promise((resolve, reject) => { wx.request({ url: SYNC_URL + codeStr,
-      method: 'GET',
-      timeout: SYNC_TIMEOUT_MS, success: resolve, fail: reject,
-    })
-      }).then((res) => {
-        if (!(res.statusCode >= 200 && res.statusCode < 300)) {
-          var httpErr = new Error('HTTP ' + res.statusCode);
-          httpErr.statusCode = res.statusCode;
+    const self = this;
+    let request;
+    if (typeof fetch === 'function') {
+      const opts = { method: 'GET' };
+      if (this.abortController) opts.signal = this.abortController.signal;
+      request = fetch(SYNC_URL + codeStr, opts).then((res) => {
+        if (!(res.status >= 200 && res.status < 300)) {
+          const httpErr = new Error('HTTP ' + res.status);
+          httpErr.statusCode = res.status;
           throw httpErr;
         }
-        return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-      })
+        return res.json();
+      });
+    } else {
+      request = new Promise((resolve, reject) => {
+        wx.request({ url: SYNC_URL + codeStr, method: 'GET', timeout: SYNC_TIMEOUT_MS,
+          success: (res) => {
+            if (!(res.statusCode >= 200 && res.statusCode < 300)) {
+              const httpErr = new Error('HTTP ' + res.statusCode);
+              httpErr.statusCode = res.statusCode;
+              reject(httpErr);
+            } else {
+              try { resolve(typeof res.data === 'string' ? JSON.parse(res.data) : res.data); }
+              catch (e) { reject(e); }
+            }
+          },
+          fail: reject });
+      });
+    }
+    request
       .then((data) => {
-        if (this.syncTimer) {
-          clearTimeout(this.syncTimer);
-          this.syncTimer = null;
-        }
-        // Import cards via fingerprint matching + 200-card limit enforcement
+        if (self.syncTimer) { clearTimeout(self.syncTimer); self.syncTimer = null; }
         const incomingCards = (data && Array.isArray(data.cards)) ? data.cards : [];
         const result = importCards(incomingCards);
         const statsText = '新增' + result.added + ' 更新' + result.updated + ' 淘汰' + result.evicted + ' 共' + result.total + '张';
-        this.setData({
-          syncState: 'success',
-          syncedCount: result.total,
-          syncStats: statsText,
-        });
+        self.setData({ syncState: 'success', syncedCount: result.total, syncStats: statsText });
       })
       .catch((err) => {
-        if (this.syncTimer) {
-          clearTimeout(this.syncTimer);
-          this.syncTimer = null;
-        }
+        if (self.syncTimer) { clearTimeout(self.syncTimer); self.syncTimer = null; }
         const elapsed = Date.now() - startTime;
+        const status = err && err.statusCode;
+        // Wrong/expired code: relay 404/410, never retry, never call it network.
+        if (status === 404) { self.setData({ syncState: 'error', errorMsg: '同步码无效或已过期，请核对4位码后重试' }); return; }
+        if (status === 410) { self.setData({ syncState: 'error', errorMsg: '同步码已失效，请在手机上重新生成' }); return; }
+        if (status === 409) { self.setData({ syncState: 'error', errorMsg: '卡包校验失败，请在手机上重新生成同步码' }); return; }
+        if (status === 429) { self.setData({ syncState: 'error', errorMsg: '尝试太频繁，请稍后再试' }); return; }
+        const timedOut = (err && err.name === 'AbortError' && elapsed >= SYNC_TIMEOUT_MS - 50)
+          || /timeout/i.test(String((err && (err.message || err.errMsg)) || ''));
+        const cancelled = err && err.name === 'AbortError' && !timedOut;
+        if (cancelled) { self.setData({ syncState: 'error', errorMsg: '同步已取消' }); return; }
+        // Network/timeout/5xx: retry once like PitchHUD before giving up.
+        if ((!status || status >= 500) && attempt < 1) { self._syncAttempt(attempt + 1); return; }
         let msg;
-        if (err && err.name === 'AbortError' && elapsed >= SYNC_TIMEOUT_MS) {
-          msg = '同步超时，请重试';
-        } else if (err && err.name === 'AbortError') {
-          msg = '同步已取消';
-        } else if (err && err.statusCode === 404) {
-          msg = '同步码无效或已过期，请核对4位码后重试';
-        } else if (err && err.statusCode === 410) {
-          msg = '同步码已失效，请在手机上重新生成';
-        } else if (err && err.statusCode === 409) {
-          msg = '卡包校验失败，请在手机上重新生成同步码';
-        } else if (err && err.statusCode === 429) {
-          msg = '尝试太频繁，请稍后再试';
-        } else if (err && err.statusCode >= 500) {
-          msg = '同步服务繁忙，请稍后重试';
-        } else if (err && err.statusCode) {
-          msg = '同步失败（' + err.statusCode + '），请核对同步码后重试';
-        } else {
-          msg = '网络不可用，请检查网络后重试';
-        }
-        this.setData({ syncState: 'error', errorMsg: msg });
+        if (timedOut) msg = '同步超时，请检查网络后重试';
+        else if (status >= 500) msg = '同步服务繁忙，请稍后重试';
+        else if (status) msg = '同步失败（' + status + '），请核对同步码后重试';
+        else msg = '网络不可用，请检查网络后重试';
+        self.setData({ syncState: 'error', errorMsg: msg });
       });
   },
   cancelSync() {
