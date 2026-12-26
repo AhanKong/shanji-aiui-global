@@ -4,7 +4,7 @@
 
 ## 页面结构
 
-- **HOME**（pages/home/home）：首页，展示项目名、今日待复习数量与进度，提供「开始复习」「考前模式」「同步」三个入口。
+- **HOME**（pages/home/home）：首页，展示项目名、今日待复习数量与进度，提供「开始复习」「考前模式」「同步」三个入口；有复习历史时额外显示「连续N天·近7天N次·记住X%」统计行，无历史不显示、不造假0。
 - **REVIEW**（pages/review/review）：复习页，卡片正反面翻转，自评三档（不会/模糊/会），FSRS-5 调度下一张。通过 `?mode=normal|exam` 区分普通复习与考前模式。
 - **SYNC**（pages/sync/sync）：同步页，四位码输入/显示，网络同步失败有明确提示。
 
@@ -23,7 +23,7 @@
 ## 数据
 
 - 45 张预设卡片离线内置（data/cards.js），不依赖网络加载。
-- 卡片调度状态持久化到本地 storage（wx.*StorageSync），键名 `shanji_cards`；自定义卡 `shanji_custom_cards`；淘汰 id `shanji_evicted_ids`；内置卡内容覆盖 `shanji_content_overrides`（按保留卡 id 存 front/back/trap/tags/category/deckName）。
+- 卡片调度状态持久化到本地 storage（wx.*StorageSync），键名 `shanji_cards`；自定义卡 `shanji_custom_cards`；淘汰 id `shanji_evicted_ids`；内置卡内容覆盖 `shanji_content_overrides`（按保留卡 id 存 front/back/trap/tags/category/deckName）；复习历史 `shanji_history`（core/history.js，事件 {cardId,rating,at,exam}，上限 1000 条，坏数据丢弃，撤回同步删除最新事件）。
 - 三档评分常量 RATINGS=['again','hard','good']，旧进度 lastRating='easy' 在 loadState 时自动迁移为 'good'。
 
 ## 权限

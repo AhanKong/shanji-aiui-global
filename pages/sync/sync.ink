@@ -38,19 +38,26 @@ export default {
     const code = event.code;
     const state = this.data.syncState;
 
-    if (state === 'idle') {
-      if (code === 'ArrowUp' || code === 'ArrowLeft') {
+    if (state === 'idle' || state === 'error') {
+      // Same direction contract as PitchHUD: forward (Down/Right) = next,
+      // Up/Down adjust digit, Left/Right move cursor slot.
+      if (code === 'ArrowUp') {
         if (this.dedupeDirection()) return;
+        this.setData({ syncState: 'idle', errorMsg: '' });
         this.adjustDigit(1);
-      } else if (code === 'ArrowDown' || code === 'ArrowRight') {
+      } else if (code === 'ArrowDown') {
         if (this.dedupeDirection()) return;
+        this.setData({ syncState: 'idle', errorMsg: '' });
         this.adjustDigit(-1);
+      } else if (code === 'ArrowLeft') {
+        if (this.dedupeDirection()) return;
+        this.setData({ syncState: 'idle', errorMsg: '', cursor: Math.max(0, this.data.cursor - 1) });
+      } else if (code === 'ArrowRight') {
+        if (this.dedupeDirection()) return;
+        this.setData({ syncState: 'idle', errorMsg: '', cursor: Math.min(3, this.data.cursor + 1) });
       } else if (code === 'Enter') {
-        this.advanceCursor();
-      }
-    } else if (state === 'error') {
-      if (code === 'Enter') {
-        this.startSync();
+        if (state === 'error') this.startSync();
+        else this.advanceCursor();
       }
     } else if (state === 'success') {
       if (code === 'Enter') {
@@ -114,7 +121,9 @@ export default {
     })
       }).then((res) => {
         if (!(res.statusCode >= 200 && res.statusCode < 300)) {
-          throw new Error('HTTP ' + res.statusCode);
+          var httpErr = new Error('HTTP ' + res.statusCode);
+          httpErr.statusCode = res.statusCode;
+          throw httpErr;
         }
         return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
       })
@@ -144,8 +153,20 @@ export default {
           msg = '同步超时，请重试';
         } else if (err && err.name === 'AbortError') {
           msg = '同步已取消';
+        } else if (err && err.statusCode === 404) {
+          msg = '同步码无效或已过期，请核对4位码后重试';
+        } else if (err && err.statusCode === 410) {
+          msg = '同步码已失效，请在手机上重新生成';
+        } else if (err && err.statusCode === 409) {
+          msg = '卡包校验失败，请在手机上重新生成同步码';
+        } else if (err && err.statusCode === 429) {
+          msg = '尝试太频繁，请稍后再试';
+        } else if (err && err.statusCode >= 500) {
+          msg = '同步服务繁忙，请稍后重试';
+        } else if (err && err.statusCode) {
+          msg = '同步失败（' + err.statusCode + '），请核对同步码后重试';
         } else {
-          msg = '同步失败：' + ((err && (err.message || err.errMsg)) ? (err.message || err.errMsg) : '网络不可用') + '，请检查网络后重试';
+          msg = '网络不可用，请检查网络后重试';
         }
         this.setData({ syncState: 'error', errorMsg: msg });
       });
@@ -166,6 +187,12 @@ export default {
   },
   onRetryTap() {
     this.startSync();
+  },
+  onSlotTap(event) {
+    const idx = event.currentTarget.dataset.index;
+    if (typeof idx !== 'number') return;
+    this.setData({ syncState: 'idle', errorMsg: '', cursor: idx });
+    this.adjustDigit(1);
   },
   onSuccessTap() {
     wx.navigateBack();
@@ -193,26 +220,32 @@ export default {
     </view>
     <view class="gap-sm"></view>
 
+    <view ink:if="{{syncState === 'idle'}}" class="steps-area">
+      <text class="step-text">①手机打开 shanji-relay.pages.dev</text>
+      <text class="step-text">②在手机上生成4位同步码</text>
+      <text class="step-text">③在眼镜输入下方4位码</text>
+    </view>
+    <view class="gap-sm"></view>
     <view ink:if="{{syncState === 'idle'}}" class="code-area">
       <view class="code-row">
-        <view class="code-slot {{cursor === 0 ? 'slot-active' : ''}}">
+        <view class="code-slot {{cursor === 0 ? 'slot-active' : ''}}" bindtap="onSlotTap" data-index="0">
           <text class="code-digit {{cursor === 0 ? 'digit-active' : 'digit-inactive'}}">{{code[0]}}</text>
         </view>
         <view class="code-gap"></view>
-        <view class="code-slot {{cursor === 1 ? 'slot-active' : ''}}">
+        <view class="code-slot {{cursor === 1 ? 'slot-active' : ''}}" bindtap="onSlotTap" data-index="1">
           <text class="code-digit {{cursor === 1 ? 'digit-active' : 'digit-inactive'}}">{{code[1]}}</text>
         </view>
         <view class="code-gap"></view>
-        <view class="code-slot {{cursor === 2 ? 'slot-active' : ''}}">
+        <view class="code-slot {{cursor === 2 ? 'slot-active' : ''}}" bindtap="onSlotTap" data-index="2">
           <text class="code-digit {{cursor === 2 ? 'digit-active' : 'digit-inactive'}}">{{code[2]}}</text>
         </view>
         <view class="code-gap"></view>
-        <view class="code-slot {{cursor === 3 ? 'slot-active' : ''}}">
+        <view class="code-slot {{cursor === 3 ? 'slot-active' : ''}}" bindtap="onSlotTap" data-index="3">
           <text class="code-digit {{cursor === 3 ? 'digit-active' : 'digit-inactive'}}">{{code[3]}}</text>
         </view>
       </view>
       <view class="gap-sm"></view>
-      <text class="hint-text">滑动调数字 · 单击确认</text>
+      <text class="hint-text">上下滑动调数字 · 向前下一位 · 单击确认</text>
     </view>
 
     <view ink:if="{{syncState === 'syncing'}}" class="code-area">
@@ -256,9 +289,6 @@ export default {
     <view class="flex-spacer"></view>
 
     <view class="status-area">
-      <view ink:if="{{syncState === 'idle'}}" class="action-btn action-btn-selected" bindtap="onRetryTap">
-        <text class="action-label action-label-active">开始同步</text>
-      </view>
       <view ink:if="{{syncState === 'error'}}" class="action-btn action-btn-selected" bindtap="onRetryTap">
         <text class="action-label action-label-active">重试</text>
       </view>
@@ -305,6 +335,21 @@ export default {
 .gap-sm {
   height: 8px;
   flex-shrink: 0;
+}
+
+.steps-area {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.step-text {
+  font-size: 11px;
+  line-height: 16px;
+  color: rgba(0,255,102,0.72);
+  text-align: center;
 }
 
 .code-area {

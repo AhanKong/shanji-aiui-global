@@ -7,7 +7,8 @@
 <script setup>
 import wx from 'wx';
 import { getTodayStats } from '../../core/scheduler.js';
-import { PHANTOM_WINDOW_MS } from '../../config/config.js';
+import { PHANTOM_WINDOW_MS, HISTORY_KEY } from '../../config/config.js';
+import { loadHistory, summarize } from '../../core/history.js';
 
 const ENTRIES = [
   { label: '开始复习', mode: 'normal' },
@@ -22,12 +23,25 @@ export default {
     reviewedToday: 0,
     totalToday: 0,
     progressPct: 0,
+    historyLine: '',
+    todayLine: '',
     hint: '',
+  },
+  onLoad() {
+    this.refreshStats();
   },
   onShow() {
     this.refreshStats();
+    // Simulator hosts may not re-fire onShow after navigateBack; poll
+    // while home is visible so judged cards visibly deduct from due.
+    if (this.statsTimer) clearInterval(this.statsTimer);
+    this.statsTimer = setInterval(() => this.refreshStats(), 1000);
+  },
+  onHide() {
+    if (this.statsTimer) { clearInterval(this.statsTimer); this.statsTimer = null; }
   },
   onUnload() {
+    if (this.statsTimer) { clearInterval(this.statsTimer); this.statsTimer = null; }
     if (this.hintTimer) {
       clearTimeout(this.hintTimer);
       this.hintTimer = null;
@@ -89,11 +103,28 @@ export default {
     const pct = stats.totalToday > 0
       ? Math.round((stats.reviewedToday / stats.totalToday) * 100)
       : 0;
+    const hist = summarize(loadHistory(wx, HISTORY_KEY), now);
+    let historyLine = '';
+    if (hist.total > 0) {
+      historyLine = '连续' + hist.streakDays + '天 · 近7天' + hist.last7Count + '次';
+      if (hist.recallRate7d !== null) {
+        historyLine += ' · 记住' + Math.round(hist.recallRate7d * 100) + '%';
+      }
+    }
+    let todayLine = '';
+    if (hist.todayCount > 0) {
+      todayLine = '今日已复习' + hist.todayCount + '张';
+      if (hist.todayRecallRate !== null) {
+        todayLine += ' · 正确率' + Math.round(hist.todayRecallRate * 100) + '%';
+      }
+    }
     this.setData({
+      todayLine: todayLine,
       todayDue: stats.dueCount,
       reviewedToday: stats.reviewedToday,
       totalToday: stats.totalToday,
       progressPct: pct,
+      historyLine: historyLine,
     });
   },
   showHint(text) {
@@ -129,6 +160,12 @@ export default {
       <text class="due-number">{{todayDue}}</text>
       <text class="due-label">张待复习</text>
     </view>
+    <view ink:if="{{historyLine}}" class="history-area">
+      <text class="history-text">{{historyLine}}</text>
+    </view>
+    <view ink:if="{{todayLine}}" class="history-area">
+      <text class="history-text">{{todayLine}}</text>
+    </view>
     <view class="progress-area">
       <view class="progress-track">
         <view class="progress-fill" style="width: {{progressPct}}%;"></view>
@@ -158,6 +195,9 @@ export default {
       </view>
     </view>
     <view class="bottom-space"></view>
+    <view class="footer-area">
+      <text class="footer-text">向前滑动下一项 · 单击确认</text>
+    </view>
     <view ink:if="{{hint}}" class="hint-bar">
       <text class="hint-text">{{hint}}</text>
     </view>
@@ -224,6 +264,22 @@ export default {
   line-height: 14px;
   color: rgba(0,255,102,0.48);
   margin-left: 4px;
+}
+
+.history-area {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.history-text {
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 14px;
+  color: rgba(0,255,102,0.48);
 }
 
 .progress-area {
@@ -308,6 +364,21 @@ export default {
 .bottom-space {
   flex: 1 1 auto;
   min-height: 0;
+}
+
+.footer-area {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.footer-text {
+  font-size: 10px;
+  line-height: 14px;
+  color: rgba(0,255,102,0.48);
 }
 
 .hint-bar {

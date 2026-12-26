@@ -7,7 +7,8 @@
 <script setup>
 import wx from 'wx';
 import { getDueCards, getExamCards, getCard, gradeAndUpdate } from '../../core/scheduler.js';
-import { RATING_LABELS, RATINGS, PHANTOM_WINDOW_MS, DIRECTION_ALIAS_DEDUPE_MS } from '../../config/config.js';
+import { RATING_LABELS, RATINGS, PHANTOM_WINDOW_MS, DIRECTION_ALIAS_DEDUPE_MS, HISTORY_KEY } from '../../config/config.js';
+import { recordReview, undoReview } from '../../core/history.js';
 import { truncateVisual } from '../../core/text.js';
 
 const CATEGORY_LABELS = {
@@ -32,6 +33,7 @@ export default {
     trapVisible: false,
     selectedRating: 1,
     hint: '',
+    modeLabel: '普通复习',
   },
   onLoad(query) {
     const mode = (query && query.mode) || 'normal';
@@ -60,6 +62,7 @@ export default {
       trapVisible: prepared.trapVisible,
       selectedRating: 1,
       hint: '',
+      modeLabel: this.examMode ? '考前模式' : '普通复习',
     });
     this.armedAt = Date.now();
   },
@@ -165,6 +168,7 @@ export default {
       delete state[snapshot.cardId];
     }
     try { wx.setStorageSync('shanji_cards', state); } catch (e) {}
+    undoReview(wx, HISTORY_KEY, snapshot.cardId);
 
     // Restore queue, index, counts
     this.queue = snapshot.queue;
@@ -235,6 +239,7 @@ export default {
 
     // Grade with examMode
     const result = gradeAndUpdate(cardId, rating, this.examMode);
+    recordReview(wx, HISTORY_KEY, { cardId: cardId, rating: rating, at: Date.now(), exam: !!this.examMode });
     this.reviewed++;
 
     // Handle "again" reinsertion: insert at queue[idx+3]
@@ -257,13 +262,13 @@ export default {
       }
     }
 
-    // Show hint with next interval
-    this.showHint(result.hint);
+    // Label it as the NEXT review time so it is not read as this card's interval
+    this.showHint('下次复习：' + result.hint);
 
     // Move to next card
     const nextIdx = idx + 1;
     if (nextIdx >= this.queue.length) {
-      this.setData({ phase: 'done', total: this.queue.length, hint: '' });
+      this.setData({ phase: 'done', total: this.queue.length, hint: '下次复习：' + result.hint });
       return;
     }
     const nextCard = getCard(this.queue[nextIdx]);
@@ -313,6 +318,8 @@ export default {
     <view class="status-area">
       <text class="progress-text">{{cardIndex + 1}}/{{total}}</text>
       <view class="gap-status"></view>
+      <text class="category-chip">{{modeLabel}}</text>
+      <view class="gap-status"></view>
       <text class="category-chip">{{categoryLabel}}</text>
     </view>
     <view class="gap-sm"></view>
@@ -352,7 +359,7 @@ export default {
 
     <view ink:if="{{phase === 'done'}}" class="card-area">
       <view class="card-content">
-        <text class="done-title">今日复习完成</text>
+        <text class="done-title">{{modeLabel === '考前模式' ? '考前刷卡完成' : '今日复习完成'}}</text>
         <view class="gap-sm"></view>
         <text class="done-stat">复习{{total}}张</text>
       </view>
