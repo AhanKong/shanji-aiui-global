@@ -99,6 +99,7 @@ export function summarize(list, now) {
 export function loadHistory(wxLike, key) {
   try {
     let raw = wxLike.getStorageSync(key);
+    if (raw == null || raw === '') raw = wxLike.getStorageSync(key + '_bak');
     if (typeof raw === 'string' && raw) {
       try { raw = JSON.parse(raw); } catch (e) { return []; }
     }
@@ -110,13 +111,12 @@ export function loadHistory(wxLike, key) {
 
 export function saveHistory(wxLike, key, list) {
   const clean = sanitizeHistory(list);
-  // Always store a JSON string: simulator hosts may keep objects only
-  // in memory and drop them on restart, strings persist.
-  try { wxLike.setStorageSync(key, JSON.stringify(clean)); return true; }
-  catch (e) {
-    try { wxLike.setStorageSync(key, clean); return true; }
-    catch (e2) { return false; }
-  }
+  // Dual-write both formats: primary object (cloud-proven) + backup
+  // JSON string under key+'_bak'. Simulator restart dropped one format.
+  let ok = false;
+  try { wxLike.setStorageSync(key, clean); ok = true; } catch (e) {}
+  try { wxLike.setStorageSync(key + '_bak', JSON.stringify(clean)); ok = true; } catch (e) {}
+  return ok;
 }
 
 export function recordReview(wxLike, key, ev) {
